@@ -92,7 +92,9 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
   const [skuPackagingType, setSkuPackagingType] = useState<string>('Standard Export Carton (ลังมาตรฐานส่งออก 100%)');
   const [skuLoadBearingPct, setSkuLoadBearingPct] = useState<number>(100);
   const [skuStackClass, setSkuStackClass] = useState<PackagingLoadClass>('heavy_100');
+  const [saving, setSaving] = useState<boolean>(false);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Google Sheet Sync State
   const [sheetUrl, setSheetUrl] = useState<string>('https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?usp=sharing');
@@ -172,13 +174,21 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
   // Handle Save SKU (Insert or Update)
   const handleSaveSKU = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!skuCode || !skuName) {
-      alert('กรุณากรอกรหัส SKU และชื่อสินค้า');
+    setFormError(null);
+    setFormSuccess(null);
+
+    if (!skuCode.trim() || !skuName.trim()) {
+      setFormError('กรุณากรอกรหัส SKU และชื่อสินค้า');
+      return;
+    }
+
+    if (skuLength <= 0 || skuWidth <= 0 || skuHeight <= 0 || skuWeight <= 0) {
+      setFormError('กรุณากรอกขนาด (ยาว/กว้าง/สูง) และน้ำหนักให้มากกว่า 0');
       return;
     }
 
     try {
-      setLoading(true);
+      setSaving(true);
       await saveSKU({
         id: editingId || undefined,
         skuCode: skuCode.trim(),
@@ -195,17 +205,18 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
       });
 
       // Clear Form
+      const wasEditing = editingId !== null;
       setSkuCode('');
       setSkuName('');
       setSkuDescription('');
       setEditingId(null);
-      setFormSuccess(editingId ? 'อัปเดต SKU เรียบร้อย!' : 'เพิ่ม SKU ลงระบบคลาวด์สำเร็จ!');
+      setFormSuccess(wasEditing ? 'อัปเดต SKU ลง Firestore เรียบร้อย!' : 'เพิ่ม SKU ลงระบบคลาวด์สำเร็จ!');
       setTimeout(() => setFormSuccess(null), 3000);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      alert('ไม่สามารถบันทึกข้อมูลได้');
+      setFormError(`ไม่สามารถบันทึกข้อมูลลง Firestore ได้ (${err?.code || err?.message || 'unknown error'})`);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
@@ -483,7 +494,8 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
                         <label className="block text-[9px] font-bold text-slate-400 mb-1 text-center">{lbl}</label>
                         <input
                           type="number"
-                          step="0.1"
+                          step="any"
+                          min="0.01"
                           required
                           value={val as number}
                           onChange={(e) => (setVal as any)(parseFloat(e.target.value) || 0)}
@@ -550,6 +562,12 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
                     />
                   </div>
 
+                  {formError && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-red-800 text-[11px] font-bold text-center">
+                      {formError}
+                    </div>
+                  )}
+
                   {formSuccess && (
                     <div className="bg-teal-50 border border-teal-200 rounded-xl p-2.5 text-teal-800 text-[11px] font-bold text-center">
                       {formSuccess}
@@ -560,22 +578,25 @@ export const SKUDatabasePanel: React.FC<SKUDatabasePanelProps> = ({ onSelectedSk
                     {editingId && (
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => {
                           setEditingId(null);
                           setSkuCode('');
                           setSkuName('');
                           setSkuDescription('');
+                          setFormError(null);
                         }}
-                        className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                        className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
                       >
                         ยกเลิก
                       </button>
                     )}
                     <button
                       type="submit"
-                      className="flex-1 bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-xl text-xs font-bold shadow-md cursor-pointer"
+                      disabled={saving}
+                      className="flex-1 bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-xl text-xs font-bold shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                     >
-                      {editingId ? 'บันทึกการแก้ไข' : 'เพิ่ม SKU ลงระบบ'}
+                      {saving ? 'กำลังบันทึกขึ้น Firestore...' : editingId ? 'บันทึกการแก้ไข' : 'เพิ่ม SKU ลงระบบ'}
                     </button>
                   </div>
                 </form>

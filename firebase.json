@@ -1,8 +1,9 @@
 {
   "firestore": {
-    "databaseId": "ai-studio-containerpalletl-60360ccd-1368-4892-969b-8f60127a267f",
+    "database": "ai-studio-containerpalletl-60360ccd-1368-4892-969b-8f60127a267f",
+    "location": "us-west1",
     "rules": "firestore.rules",
-    "edition": "ENTERPRISE",
+    "edition": "enterprise",
     "dataAccessMode": "FIRESTORE_NATIVE"
   },
   "hosting": {

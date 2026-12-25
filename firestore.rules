@@ -1,0 +1,162 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Database: ai-studio-containerpalletl-60360ccd-1368-4892-969b-8f60127a267f
+//           (Cloud Firestore Enterprise, FIRESTORE_NATIVE)
+//
+// Collection: skus
+// Document ID: {skuId} (sanitized skuCode, predefined ID like "s1", or auto-ID; 1..128 chars)
+// Contains NO PII (warehouse carton dimensions, weights, and packaging specs only).
+// Fields (all 12 required on create and update; no extraneous fields permitted):
+//   - skuCode: string (required, 1..100 chars) - SKU identifier code
+//   - name: string (required, 1..200 chars) - Product/carton display name
+//   - length: int | float (required, > 0 and <= 10000) - Carton length in cm
+//   - width: int | float (required, > 0 and <= 10000) - Carton width in cm
+//   - height: int | float (required, > 0 and <= 10000) - Carton height in cm
+//   - weight: int | float (required, > 0 and <= 100000) - Carton weight in kg
+//   - category: string (required, 0..100 chars) - SKU category label
+//   - description: string (required, 0..1000 chars) - Optional notes/description
+//   - packagingType: string (required, 0..200 chars) - Packaging material description
+//   - loadBearingPct: int | float (required, >= 0 and <= 100) - Load bearing percentage
+//   - stackClass: string (required, enum: 'heavy_100' | 'medium_70' | 'light_40' | 'fragile_top')
+//   - lastUpdated: string (required, 0..64 chars) - ISO 8601 timestamp string
+//
+// ===============================================================
+// SECURITY NOTICE (No Authentication Yet)
+// ===============================================================
+// This internal warehouse/container loading calculator app currently has
+// NO Firebase Authentication / login UI. Consequently, read/write/delete
+// access to /skus/{skuId} is NOT gated by request.auth and relies solely
+// on strict schema, type, enum, and range validation plus default-deny
+// on all other paths.
+//
+// RECOMMENDATION: Before exposing this app beyond trusted internal use,
+// enable Firebase Authentication (e.g., Google / Email-Password with
+// custom role claims) and gate /skus/{skuId} reads and writes behind
+// isAuthenticated() and role-based checks (e.g., request.auth.token.role).
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Auth & ownership helpers (ready for when Firebase Auth is enabled)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        (isAuthenticated() && request.resource.data.uid == request.auth.uid);
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Strict schema helpers
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Strict CEL type & bounds helpers
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isPositiveNumberMax(val, maxVal) {
+      return isNumber(val) && val > 0 && val <= maxVal;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return isNumber(val) && val >= minVal && val <= maxVal;
+    }
+
+    // ===============================================================
+    // Domain Validators (MUST be called on BOTH create and update)
+    // ===============================================================
+
+    function skuAllowedFields() {
+      return [
+        'skuCode',
+        'name',
+        'length',
+        'width',
+        'height',
+        'weight',
+        'category',
+        'description',
+        'packagingType',
+        'loadBearingPct',
+        'stackClass',
+        'lastUpdated'
+      ];
+    }
+
+    function isValidStackClass(val) {
+      return val is string &&
+        val in ['heavy_100', 'medium_70', 'light_40', 'fragile_top'];
+    }
+
+    function isValidSKU(data) {
+      return hasOnlyAllowedFields(data, skuAllowedFields()) &&
+        hasRequiredFields(data, skuAllowedFields()) &&
+        isValidString(data.skuCode, 1, 100) &&
+        isValidString(data.name, 1, 200) &&
+        isPositiveNumberMax(data.length, 10000) &&
+        isPositiveNumberMax(data.width, 10000) &&
+        isPositiveNumberMax(data.height, 10000) &&
+        isPositiveNumberMax(data.weight, 100000) &&
+        isValidString(data.category, 0, 100) &&
+        isValidString(data.description, 0, 1000) &&
+        isValidString(data.packagingType, 0, 200) &&
+        isNumberInRange(data.loadBearingPct, 0, 100) &&
+        isValidStackClass(data.stackClass) &&
+        isValidString(data.lastUpdated, 0, 64);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // SKU catalog (no PII; unauthenticated internal app access hardened
+    // by strict schema validation until Firebase Auth + RBAC is added).
+    match /skus/{skuId} {
+      allow read: if true;
+      allow create: if skuId.size() >= 1 &&
+        skuId.size() <= 128 &&
+        isValidSKU(request.resource.data);
+      allow update: if skuId.size() >= 1 &&
+        skuId.size() <= 128 &&
+        isValidSKU(request.resource.data);
+      allow delete: if skuId.size() >= 1 &&
+        skuId.size() <= 128;
+    }
+
+    // ===============================================================
+    // Default Deny (blocks all other collections & nested subcollections)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

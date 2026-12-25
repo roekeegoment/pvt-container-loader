@@ -23,7 +23,7 @@ const firebaseConfig = {
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 export type PackagingLoadClass = 'heavy_100' | 'medium_70' | 'light_40' | 'fragile_top';
 
@@ -128,6 +128,38 @@ export const DEFAULT_SKUS: SKUItem[] = [
 ];
 
 /**
+ * Merge Firestore SKUs with built-in defaults by document ID.
+ * Matching by ID ensures editing a default SKU overrides it, while adding a new SKU
+ * with a similar skuCode does not overwrite an existing default entry.
+ */
+export function mergeSKUsWithDefaults(dbSkus: SKUItem[]): SKUItem[] {
+  const merged = [...DEFAULT_SKUS];
+  dbSkus.forEach((dbSku) => {
+    const idx = merged.findIndex((m) => m.id === dbSku.id);
+    if (idx > -1) {
+      merged[idx] = dbSku;
+    } else {
+      merged.push(dbSku);
+    }
+  });
+  return merged;
+}
+
+/**
+ * Generate a safe, unique Firestore document ID for a newly created SKU.
+ * Avoids Firestore reserved `__.*__` IDs and collisions on Thai/non-ASCII SKU codes.
+ */
+export function buildNewSKUDocId(skuCode: string): string {
+  const safePrefix = skuCode
+    .trim()
+    .replace(/[^a-zA-Z0-9-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return safePrefix ? `sku_${safePrefix}_${uniqueSuffix}` : `sku_${uniqueSuffix}`;
+}
+
+/**
  * Get all SKUs from Firestore database
  */
 export async function getSKUs(): Promise<SKUItem[]> {
@@ -152,18 +184,8 @@ export async function getSKUs(): Promise<SKUItem[]> {
         stackClass: data.stackClass || undefined,
       });
     });
-    
-    // Merge with default SKUs
-    const merged = [...DEFAULT_SKUS];
-    skus.forEach(dbSku => {
-      const idx = merged.findIndex(m => m.id === dbSku.id || m.skuCode === dbSku.skuCode);
-      if (idx > -1) {
-        merged[idx] = dbSku;
-      } else {
-        merged.push(dbSku);
-      }
-    });
-    return merged;
+
+    return mergeSKUsWithDefaults(skus);
   } catch (error) {
     console.error('Error fetching SKUs from Firestore:', error);
     return DEFAULT_SKUS;
@@ -176,15 +198,15 @@ export async function getSKUs(): Promise<SKUItem[]> {
 export async function saveSKU(sku: Omit<SKUItem, 'id'> & { id?: string }): Promise<string> {
   try {
     const skuData = {
-      skuCode: sku.skuCode,
-      name: sku.name,
+      skuCode: sku.skuCode.trim(),
+      name: sku.name.trim(),
       length: Number(sku.length),
       width: Number(sku.width),
       height: Number(sku.height),
       weight: Number(sku.weight),
-      category: sku.category || '',
-      description: sku.description || '',
-      packagingType: sku.packagingType || '',
+      category: (sku.category || '').trim(),
+      description: (sku.description || '').trim(),
+      packagingType: (sku.packagingType || '').trim(),
       loadBearingPct: sku.loadBearingPct !== undefined ? Number(sku.loadBearingPct) : 100,
       stackClass: sku.stackClass || 'heavy_100',
       lastUpdated: new Date().toISOString(),
@@ -196,8 +218,8 @@ export async function saveSKU(sku: Omit<SKUItem, 'id'> & { id?: string }): Promi
       await setDoc(docRef, skuData, { merge: true });
       return sku.id;
     } else {
-      // Create new document with SKU Code as the ID to avoid duplicates, or auto-id
-      const id = sku.skuCode.trim().replace(/[^a-zA-Z0-9-_]/g, '_');
+      // Create new document with a safe, unique ID
+      const id = buildNewSKUDocId(skuData.skuCode);
       const docRef = doc(db, SKU_COLLECTION_NAME, id);
       await setDoc(docRef, skuData);
       return id;
@@ -224,7 +246,7 @@ export async function deleteSKU(id: string): Promise<void> {
 /**
  * Real-time listener for SKUs in Firestore
  */
-export function listenToSKUs(onUpdate: (skus: SKUItem[]) => void) {
+export function listenToSKUs(onUpdate: (skus: SKUItem[]) => void, onError?: (error: Error) => void) {
   const colRef = collection(db, SKU_COLLECTION_NAME);
   return onSnapshot(colRef, (snapshot) => {
     const skus: SKUItem[] = [];
@@ -246,19 +268,10 @@ export function listenToSKUs(onUpdate: (skus: SKUItem[]) => void) {
         stackClass: data.stackClass || undefined,
       });
     });
-    // Merge with default SKUs
-    const merged = [...DEFAULT_SKUS];
-    skus.forEach(dbSku => {
-      const idx = merged.findIndex(m => m.id === dbSku.id || m.skuCode === dbSku.skuCode);
-      if (idx > -1) {
-        merged[idx] = dbSku;
-      } else {
-        merged.push(dbSku);
-      }
-    });
-    onUpdate(merged);
+    onUpdate(mergeSKUsWithDefaults(skus));
   }, (error) => {
     console.error('Error in Firestore real-time listener:', error);
+    if (onError) onError(error);
     onUpdate(DEFAULT_SKUS);
   });
 }
